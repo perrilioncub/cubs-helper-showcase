@@ -2244,6 +2244,7 @@ namespace {
     }
 
     void loadMemory(GJGameLevel* level) {
+        CBF_TRACE("mem: start");
         memory.clear();
         memoryDirty = false;
         memoryUpdates = 0;
@@ -2252,11 +2253,14 @@ namespace {
         if (!level) {
             return;
         }
+        CBF_TRACE("mem: read levelID");
         int id = level->m_levelID.value();
+        CBF_TRACE("mem: got id");
         if (id > 0) {
             memoryKey = fmt::format("level_{}", id);
         }
         else {
+        CBF_TRACE("mem: read levelName");
             std::string name = level->m_levelName;
             for (auto& c : name) {
                 if (!std::isalnum(static_cast<unsigned char>(c))) {
@@ -2265,7 +2269,9 @@ namespace {
             }
             memoryKey = "local_" + name;
         }
+        CBF_TRACE("mem: before open file");
         std::ifstream in(memoryFile());
+        CBF_TRACE("mem: file opened");
         // v2.79: lines may have a 6th number (last working delay); older files have 5
         std::string line;
         while (std::getline(in, line)) {
@@ -2281,8 +2287,10 @@ namespace {
         // v2.75: memory fades. Opened again more than 12 hours later, everything learned counts
         // a quarter less (the average delay at a spot stays the same), so old mistakes and
         // old death spots don't stick forever.
+        CBF_TRACE("mem: before last_write_time");
         std::error_code ec;
         auto written = std::filesystem::last_write_time(memoryFile(), ec);
+        CBF_TRACE("mem: before clock now");
         if (!ec && std::filesystem::file_time_type::clock::now() - written > std::chrono::hours(12)) {
             for (auto it = memory.begin(); it != memory.end();) {
                 auto& s = it->second;
@@ -2299,6 +2307,7 @@ namespace {
             memoryDirty = true;
             saveMemory();
         }
+        CBF_TRACE("mem: done");
         if (!memory.empty()) {
             say("memory: {} spots learned on this level", memory.size());
         }
