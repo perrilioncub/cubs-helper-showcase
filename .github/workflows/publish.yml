@@ -27,8 +27,8 @@ jobs:
         run: |
           FILE=$(find out -name '*.geode' | head -n 1)
           [ -n "$FILE" ] || { echo "No .geode in the build output"; exit 1; }
-          cp "$FILE" Cubs-Improved-Showcase-Helper.geode
+          cp "$FILE" basu.input-buffer.geode
           gh release delete latest --yes --cleanup-tag 2>/dev/null || true
-          gh release create latest Cubs-Improved-Showcase-Helper.geode \
+          gh release create latest basu.input-buffer.geode \
             --title "Cubs Improved Showcase Helper (latest build)" \
-            --notes "Download the .geode below, no unzipping needed." --latest
+            --notes "Download the .geode below, no unzipping needed. Keep the file name basu.input-buffer.geode (the iOS launcher needs it)." --latest
