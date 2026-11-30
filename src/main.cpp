@@ -74,6 +74,32 @@ static void ghostStopParticles(PlayerObject* p) {
 #endif
 }
 
+// showcase build: crash breadcrumbs. The first time each traced spot runs it appends a line
+// to geode/logs/cbf-trace.log and flushes it, so the file survives a crash (enterprise-mode
+// iOS has no crash log). The last line is where it died.
+static std::ofstream& cbfTraceFile() {
+    static std::ofstream f = [] {
+        auto dir = std::filesystem::path(dirs::getGeodeLogDir().native());
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        return std::ofstream(dir / "cbf-trace.log", std::ios::trunc);
+    }();
+    return f;
+}
+static void cbfTrace(char const* name) {
+    static int n = 0;
+    auto& f = cbfTraceFile();
+    f << ++n << " " << name << std::endl;  // endl flushes to the OS right away
+}
+#define CBF_TRACE(name)                  \
+    do {                                 \
+        static bool cbfTraced = false;   \
+        if (!cbfTraced) {                \
+            cbfTraced = true;            \
+            cbfTrace(name);              \
+        }                                \
+    } while (false)
+
 // showcase build (Geode 6): the save folder as a std::filesystem::path
 static std::filesystem::path cbfSaveDir() {
     return std::filesystem::path(cbfSaveDir().native());
@@ -5849,6 +5875,7 @@ public:
 // saves count in the top right corner; the attempt is still finished here.
 class $modify(BufEndLevelLayer, EndLevelLayer) {
     void customSetup() {
+        CBF_TRACE("EndLevelLayer::customSetup");
         EndLevelLayer::customSetup();
         benchFinish();  // a completed run is the best recording there is
         benchFlush();
@@ -5911,6 +5938,7 @@ static void addPauseButton(CCNode* pause) {
 
 class $modify(BufPauseLayer, PauseLayer) {
     void customSetup() {
+        CBF_TRACE("PauseLayer::customSetup");
         PauseLayer::customSetup();
         addPauseButton(this);
     }
@@ -5967,11 +5995,13 @@ $on_mod(Loaded) {
 
 class $modify(BufPlayLayer, PlayLayer) {
     static void onModify(auto& self) {
+        CBF_TRACE("PlayLayer::onModify");
         (void)self.setHookPriority("PlayLayer::destroyPlayer", HOOK_PRIORITY);
         (void)self.setHookPriority("PlayLayer::playEndAnimationToPos", HOOK_PRIORITY);
     }
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
+        CBF_TRACE("PlayLayer::destroyPlayer");
         if (buf.simulating && isGhost(player)) {
             buf.ghostDied = true;
             // v2.30 diagnostics: remember the first thing that kills the press-now ghost
@@ -6023,14 +6053,17 @@ class $modify(BufPlayLayer, PlayLayer) {
     }
 
     bool init(GJGameLevel* level, bool dontCreateObjects) {
+        CBF_TRACE("PlayLayer::init");
         if (!PlayLayer::init(level, dontCreateObjects)) {
             return false;
         }
+        CBF_TRACE("init: base done");
         dropGhosts();
         readSettings();
         applyStage();
         exportLines.clear();
         logClock = 0;
+        CBF_TRACE("init: before loadMemory");
         loadMemory(level);
         if (statsKey != memoryKey) {
             statsKey = memoryKey;
@@ -6042,9 +6075,12 @@ class $modify(BufPlayLayer, PlayLayer) {
         benchBest = {};
         benchBestDirty = false;
         benchBestTicks = benchSavedTicks();
+        CBF_TRACE("init: before loadProfile");
         loadProfile();
+        CBF_TRACE("init: before makeGhost");
         buf.ghost1 = makeGhost(this);
         buf.ghost2 = makeGhost(this);
+        CBF_TRACE("init: ghosts made");
         buf.ghostLayerBase = buf.ghostLayer->getChildrenCount();
 
         // In-game console (F9): hidden unless the player opens it.
@@ -6191,6 +6227,7 @@ class $modify(BufPlayLayer, PlayLayer) {
     }
 
     void onQuit() {
+        CBF_TRACE("PlayLayer::onQuit");
         benchFinish();
         benchFlush();
         benchRecording = false;
@@ -6204,6 +6241,7 @@ class $modify(BufPlayLayer, PlayLayer) {
     }
 
     void resetLevel() {
+        CBF_TRACE("PlayLayer::resetLevel");
         triggerChecks.clear();  // v2.84
         attemptStartTick = tickCount;  // v2.84.3
         benchFinish();
@@ -6240,6 +6278,7 @@ class $modify(BufPlayLayer, PlayLayer) {
 
     // v2.99.4: see addPauseButton (iOS never ran the PauseLayer::customSetup hook)
     void pauseGame(bool unfocused) {
+        CBF_TRACE("PlayLayer::pauseGame");
         PlayLayer::pauseGame(unfocused);
         if (auto* scene = CCDirector::get()->getRunningScene()) {
             for (auto* child : CCArrayExt<CCNode*>(scene->getChildren())) {
@@ -6251,12 +6290,14 @@ class $modify(BufPlayLayer, PlayLayer) {
     }
 
     void togglePracticeMode(bool practiceMode) {
+        CBF_TRACE("PlayLayer::togglePracticeMode");
         PlayLayer::togglePracticeMode(practiceMode);
         refreshWatermark();
         refreshAutoTag();
     }
 
     void playEndAnimationToPos(CCPoint position) {
+        CBF_TRACE("PlayLayer::playEndAnimationToPos");
         if (buf.simulating) {
             return;
         }
@@ -6265,6 +6306,7 @@ class $modify(BufPlayLayer, PlayLayer) {
 
     // v2.78.3: the level's own circle effect (orb / pad hits) is never spawned by a ghost
     void spawnCircle() {
+        CBF_TRACE("PlayLayer::spawnCircle");
         if (buf.simulating) {
             return;
         }
@@ -6274,6 +6316,7 @@ class $modify(BufPlayLayer, PlayLayer) {
 
 class $modify(BufEditorLayer, LevelEditorLayer) {
     bool init(GJGameLevel* level, bool noUI) {
+        CBF_TRACE("LevelEditorLayer::init");
         bool ok = LevelEditorLayer::init(level, noUI);
         dropGhosts();
         return ok;
@@ -6282,10 +6325,12 @@ class $modify(BufEditorLayer, LevelEditorLayer) {
 
 class $modify(BufHardStreak, HardStreak) {
     static void onModify(auto& self) {
+        CBF_TRACE("HardStreak::onModify");
         (void)self.setHookPriority("HardStreak::addPoint", HOOK_PRIORITY);
     }
 
     void addPoint(CCPoint point) {
+        CBF_TRACE("HardStreak::addPoint");
         if (buf.simulating) {
             return;
         }
@@ -6295,10 +6340,12 @@ class $modify(BufHardStreak, HardStreak) {
 
 class $modify(BufEffectGameObject, EffectGameObject) {
     static void onModify(auto& self) {
+        CBF_TRACE("EffectGameObject::onModify");
         (void)self.setHookPriority("EffectGameObject::triggerObject", HOOK_PRIORITY);
     }
 
     void triggerObject(GJBaseGameLayer* layer, int uniqueID, std::vector<int> const* remapKeys) {
+        CBF_TRACE("EffectGameObject::triggerObject");
         if (buf.simulating) {
             return;
         }
@@ -6315,6 +6362,7 @@ class $modify(BufEffectGameObject, EffectGameObject) {
 
     // v2.78.3: visual only, never from a ghost
     void playTriggerEffect() {
+        CBF_TRACE("EffectGameObject::playTriggerEffect");
         if (buf.simulating) {
             return;
         }
@@ -6324,6 +6372,7 @@ class $modify(BufEffectGameObject, EffectGameObject) {
     // v2.84.6: a pad's own animation (it played when a ghost touched the pad, before you did:
     // seen after gravity changes)
     void animationTriggered() {
+        CBF_TRACE("EffectGameObject::animationTriggered");
         if (buf.simulating) {
             return;
         }
@@ -6333,10 +6382,12 @@ class $modify(BufEffectGameObject, EffectGameObject) {
 
 class $modify(BufGameObject, GameObject) {
     static void onModify(auto& self) {
+        CBF_TRACE("GameObject::onModify");
         (void)self.setHookPriority("GameObject::playShineEffect", HOOK_PRIORITY);
     }
 
     void playShineEffect() {
+        CBF_TRACE("GameObject::playShineEffect");
         if (buf.simulating) {
             return;
         }
@@ -6345,6 +6396,7 @@ class $modify(BufGameObject, GameObject) {
 
     // v2.78.3: visual only, never from a ghost
     void playDestroyObjectAnim(GJBaseGameLayer* layer) {
+        CBF_TRACE("GameObject::playDestroyObjectAnim");
         if (buf.simulating) {
             return;
         }
@@ -6357,11 +6409,13 @@ class $modify(BufGameObject, GameObject) {
 // anyway, so ghosts skip the visuals.
 class $modify(BufRingObject, RingObject) {
     static void onModify(auto& self) {
+        CBF_TRACE("RingObject::onModify");
         (void)self.setHookPriority("RingObject::powerOnObject", HOOK_PRIORITY);
         (void)self.setHookPriority("RingObject::spawnCircle", HOOK_PRIORITY);
     }
 
     void powerOnObject(int state) {
+        CBF_TRACE("RingObject::powerOnObject");
         if (buf.simulating) {
             return;
         }
@@ -6369,6 +6423,7 @@ class $modify(BufRingObject, RingObject) {
     }
 
     void spawnCircle() {
+        CBF_TRACE("RingObject::spawnCircle");
         if (buf.simulating) {
             return;
         }
@@ -6380,6 +6435,7 @@ class $modify(BufRingObject, RingObject) {
     // (hooked above anyway), too short for an arm64 hook, which overwrote powerOnObject's start.
 #if !defined(GEODE_IS_IOS) && !defined(GEODE_IS_MACOS)
     void triggerActivated(float xPosition) {
+        CBF_TRACE("RingObject::triggerActivated");
         if (buf.simulating) {
             return;
         }
@@ -6390,6 +6446,7 @@ class $modify(BufRingObject, RingObject) {
 
 class $modify(BufPlayerObject, PlayerObject) {
     static void onModify(auto& self) {
+        CBF_TRACE("PlayerObject::onModify");
         (void)self.setHookPriority("PlayerObject::playSpiderDashEffect", HOOK_PRIORITY);
         // v2.18: run before Click Between Frames, so this sees each physics tick once, with
         // its full dt, and CBF's mid-tick clicks arrive while inRealUpdate is set.
@@ -6401,6 +6458,7 @@ class $modify(BufPlayerObject, PlayerObject) {
     // Runs 240x/sec per player. Ghost steps (during a simulation) skip straight to
     // the original; F6 is no longer polled here (see BufKeyboard below).
     void update(float dt) {
+        CBF_TRACE("PlayerObject::update");
         if (buf.simulating) {
             PlayerObject::update(dt);
             return;
@@ -6462,6 +6520,7 @@ class $modify(BufPlayerObject, PlayerObject) {
     }
 
     void incrementJumps() {
+        CBF_TRACE("PlayerObject::incrementJumps");
         if (buf.simulating) {
             return;
         }
@@ -6473,26 +6532,32 @@ class $modify(BufPlayerObject, PlayerObject) {
     // of it matters for physics, and some of it was added to the real level, so ghosts
     // skip all of it.
     bool ghostEffect() {
+        CBF_TRACE("PlayerObject::ghostEffect");
         return buf.simulating && isGhost(this);
     }
 
     void spawnCircle() {
+        CBF_TRACE("PlayerObject::spawnCircle");
         if (!ghostEffect()) PlayerObject::spawnCircle();
     }
 
     void spawnDualCircle() {
+        CBF_TRACE("PlayerObject::spawnDualCircle");
         if (!ghostEffect()) PlayerObject::spawnDualCircle();
     }
 
     void spawnPortalCircle(ccColor3B color, float startRadius) {
+        CBF_TRACE("PlayerObject::spawnPortalCircle");
         if (!ghostEffect()) PlayerObject::spawnPortalCircle(color, startRadius);
     }
 
     void spawnScaleCircle() {
+        CBF_TRACE("PlayerObject::spawnScaleCircle");
         if (!ghostEffect()) PlayerObject::spawnScaleCircle();
     }
 
     void playBumpEffect(int objectType, GameObject* object) {
+        CBF_TRACE("PlayerObject::playBumpEffect");
         if (!ghostEffect()) PlayerObject::playBumpEffect(objectType, object);
     }
 
@@ -6501,47 +6566,58 @@ class $modify(BufPlayerObject, PlayerObject) {
     // pre-patched helper), so iOS leaves them out; the buffer doesn't depend on them.
 #ifndef GEODE_IS_IOS
     void playSpawnEffect() {
+        CBF_TRACE("PlayerObject::playSpawnEffect");
         if (!ghostEffect()) PlayerObject::playSpawnEffect();
     }
 
     void createFadeOutDartStreak() {
+        CBF_TRACE("PlayerObject::createFadeOutDartStreak");
         if (!ghostEffect()) PlayerObject::createFadeOutDartStreak();
     }
 
     void fadeOutStreak2(float duration) {
+        CBF_TRACE("PlayerObject::fadeOutStreak2");
         if (!ghostEffect()) PlayerObject::fadeOutStreak2(duration);
     }
 
     void playDynamicSpiderRun() {
+        CBF_TRACE("PlayerObject::playDynamicSpiderRun");
         if (!ghostEffect()) PlayerObject::playDynamicSpiderRun();
     }
 
     void animatePlatformerJump(float scale) {
+        CBF_TRACE("PlayerObject::animatePlatformerJump");
         if (!ghostEffect()) PlayerObject::animatePlatformerJump(scale);
     }
 
     void runBallRotation(float speed) {
+        CBF_TRACE("PlayerObject::runBallRotation");
         if (!ghostEffect()) PlayerObject::runBallRotation(speed);
     }
 
     void runBallRotation2() {
+        CBF_TRACE("PlayerObject::runBallRotation2");
         if (!ghostEffect()) PlayerObject::runBallRotation2();
     }
 
     void runNormalRotation(bool notNormalMode, float speed) {
+        CBF_TRACE("PlayerObject::runNormalRotation");
         if (!ghostEffect()) PlayerObject::runNormalRotation(notNormalMode, speed);
     }
 #endif
 
     void toggleGhostEffect(GhostType type) {
+        CBF_TRACE("PlayerObject::toggleGhostEffect");
         if (!ghostEffect()) PlayerObject::toggleGhostEffect(type);
     }
 
     void activateStreak() {
+        CBF_TRACE("PlayerObject::activateStreak");
         if (!ghostEffect()) PlayerObject::activateStreak();
     }
 
     void playSpiderDashEffect(CCPoint from, CCPoint to) {
+        CBF_TRACE("PlayerObject::playSpiderDashEffect");
         if (buf.simulating) {
             return;
         }
@@ -6549,6 +6625,7 @@ class $modify(BufPlayerObject, PlayerObject) {
     }
 
     void ringJump(RingObject* ring, bool skipCheck) {
+        CBF_TRACE("PlayerObject::ringJump");
         if (buf.simulating) {
             if (!buf.smart || !isGhost(this)) {
                 return;
@@ -6576,6 +6653,7 @@ class $modify(BufPlayerObject, PlayerObject) {
 
     // Dash orbs don't go through ringJump.
     void startDashing(DashRingObject* ring) {
+        CBF_TRACE("PlayerObject::startDashing");
         if (buf.simulating && isGhost(this)) {
             buf.orbsUsed.insert(ring);
             if (buf.orbUsedTick < 0) {
@@ -6708,6 +6786,7 @@ static double tpsCarry = 0.0;
 
 class $modify(BufBaseGameLayer, GJBaseGameLayer) {
     void update(float dt) {
+        CBF_TRACE("GJBaseGameLayer::update");
         int tps = static_cast<int>(Mod::get()->getSettingValue<int64_t>("tps"));
         if (tps <= 240 || tpsDriving || !typeinfo_cast<PlayLayer*>(this)) {
             GJBaseGameLayer::update(dt);
@@ -6732,6 +6811,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
     }
 
     double getModifiedDelta(float dt) {
+        CBF_TRACE("GJBaseGameLayer::getModifiedDelta");
         if (!tpsDriving) {
             return GJBaseGameLayer::getModifiedDelta(dt);
         }
@@ -6744,6 +6824,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
     }
 
     static void onModify(auto& self) {
+        CBF_TRACE("GJBaseGameLayer::onModify");
         (void)self.setHookPriority("GJBaseGameLayer::canBeActivatedByPlayer", HOOK_PRIORITY);
         (void)self.setHookPriority("GJBaseGameLayer::handleButton", HOOK_PRIORITY);
         (void)self.setHookPriority("GJBaseGameLayer::collisionCheckObjects", HOOK_PRIORITY);
@@ -6756,6 +6837,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
     // During a simulation the ghost may use each object once; the real activation
     // state is snapshotted and restored afterwards so the real player is unaffected.
     bool canBeActivatedByPlayer(PlayerObject* player, EffectGameObject* object) {
+        CBF_TRACE("GJBaseGameLayer::canBeActivatedByPlayer");
         if (buf.simulating) {
             if (!buf.smart || !isGhost(player) || !object) {
                 return false;
@@ -6780,6 +6862,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
     }
 
     void collisionCheckObjects(PlayerObject* player, std::vector<GameObject*>* objects, int objectCount, float dt) {
+        CBF_TRACE("GJBaseGameLayer::collisionCheckObjects");
         if (!buf.simulating) {
             GJBaseGameLayer::collisionCheckObjects(player, objects, objectCount, dt);
             return;
@@ -6865,6 +6948,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
                     if (buf.portalPredict && isGhost(player) &&
                         (ghostTakePortal(player, object->m_objectType) || ghostTeleport(player, object) || ghostSoloPortal(object) ||
                             ghostDualPortal(player, object))) {
+        CBF_TRACE("GJBaseGameLayer::ghostDualPortal");
                         buf.harmless.insert(object);
                         continue;
                     }
@@ -6892,6 +6976,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
                 uint64_t bit = type < 64 ? (1ull << type) : 0;
                 if (!(keep & bit) || buf.simDisabled.contains(object) || std::abs(object->m_positionX - pos.x) > 200.f ||
                     std::abs(object->m_positionY - pos.y) > 200.f) {
+        CBF_TRACE("GJBaseGameLayer::abs");
                     continue;
                 }
                 if (object->m_isGroupDisabled) {
@@ -6908,6 +6993,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
     }
 
     void handleButton(bool down, int button, bool isPlayer1) {
+        CBF_TRACE("GJBaseGameLayer::handleButton");
         if (!buf.simulating && button == 1 && !buf.injecting) {
             auto* p1 = this->m_player1;
             if (down || (p1 && (p1->m_isDart || p1->m_isRobot))) {
@@ -6938,6 +7024,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
     }
 
     void playerTouchedRing(PlayerObject* player, RingObject* ring) {
+        CBF_TRACE("GJBaseGameLayer::playerTouchedRing");
         if (buf.simulating) {
             if (!buf.smart || !isGhost(player)) {
                 return;
@@ -6977,6 +7064,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
 
     // Gravity portals / blue pads / blue orbs: flip only the ghost, no layer effects.
     void flipGravity(PlayerObject* player, bool flip, bool noEffects) {
+        CBF_TRACE("GJBaseGameLayer::flipGravity");
         if (buf.simulating) {
             if (buf.smart && isGhost(player)) {
                 player->flipGravity(flip, true);
@@ -6988,6 +7076,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
 
     // Never let ghost activity fire event triggers in the real level.
     void gameEventTriggered(GJGameEvent event, int material, int playerID) {
+        CBF_TRACE("GJBaseGameLayer::gameEventTriggered");
         if (buf.simulating) {
             return;
         }
@@ -6999,6 +7088,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
     // otherwise toggle or spawn groups and change item counters for real (once per
     // prediction run, many times a click), which broke triggers in some levels.
     void toggleGroupTriggered(int group, bool activate, std::vector<int> const& remapKeys, int triggerID, int controlID) {
+        CBF_TRACE("GJBaseGameLayer::toggleGroupTriggered");
         if (buf.simulating) {
             // v2.75: a toggle orb that switches a group off: the ghost stops colliding with
             // that group for the rest of this prediction (the real objects aren't touched)
@@ -7012,6 +7102,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
     }
 
     void spawnGroup(int group, bool ordered, double delay, std::vector<int> const& remapKeys, int triggerID, int controlID) {
+        CBF_TRACE("GJBaseGameLayer::spawnGroup");
         if (buf.simulating) {
             return;
         }
@@ -7024,6 +7115,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
     }
 
     void toggleGroup(int id, bool activate) {
+        CBF_TRACE("GJBaseGameLayer::toggleGroup");
         if (buf.simulating) {
             return;
         }
@@ -7031,6 +7123,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
     }
 
     void pickupItem(EffectGameObject* object) {
+        CBF_TRACE("GJBaseGameLayer::pickupItem");
         if (buf.simulating) {
             return;
         }
@@ -7038,6 +7131,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
     }
 
     void updateCounters(int itemId, int value) {
+        CBF_TRACE("GJBaseGameLayer::updateCounters");
         if (buf.simulating) {
             return;
         }
@@ -7045,6 +7139,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
     }
 
     void activateItemEditTrigger(ItemTriggerGameObject* object) {
+        CBF_TRACE("GJBaseGameLayer::activateItemEditTrigger");
         if (buf.simulating) {
             return;
         }
@@ -7052,6 +7147,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
     }
 
     void activateItemCompareTrigger(ItemTriggerGameObject* object, std::vector<int> const& remapKeys) {
+        CBF_TRACE("GJBaseGameLayer::activateItemCompareTrigger");
         if (buf.simulating) {
             return;
         }
@@ -7060,6 +7156,7 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
 
     // Safety net in case a mode portal slips through: end prediction, change nothing.
     void playerWillSwitchMode(PlayerObject* player, GameObject* object) {
+        CBF_TRACE("GJBaseGameLayer::playerWillSwitchMode");
         if (buf.simulating) {
             buf.ghostHitPortal = true;
             return;
