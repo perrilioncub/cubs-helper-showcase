@@ -17,10 +17,8 @@ jobs:
         - name: Android64
           os: ubuntu-latest
           target: Android64
-        - name: macOS
-          os: macos-15
         - name: iOS
-          os: macos-15
+          os: macos-14
           target: iOS
     name: ${{ matrix.config.name }}
     runs-on: ${{ matrix.config.os }}
