@@ -102,7 +102,8 @@ static void cbfTrace(char const* name) {
 
 // showcase build (Geode 6): the save folder as a std::filesystem::path
 static std::filesystem::path cbfSaveDir() {
-    return std::filesystem::path(cbfSaveDir().native());
+    static std::filesystem::path dir = std::filesystem::path(Mod::get()->getSaveDir().native());
+    return dir;
 }
 
 namespace {
