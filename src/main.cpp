@@ -18,7 +18,6 @@
 #include <Geode/Geode.hpp>
 #include <Geode/utils/Keyboard.hpp>
 #include <deque>
-#include <Geode/utils/web.hpp>
 #include <Geode/modify/EffectGameObject.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/GameObject.hpp>
@@ -57,6 +56,11 @@
 #include <vector>
 
 using namespace geode::prelude;
+
+// showcase build (Geode 6): the save folder as a std::filesystem::path
+static std::filesystem::path cbfSaveDir() {
+    return std::filesystem::path(cbfSaveDir().native());
+}
 
 namespace {
     constexpr int HOOK_PRIORITY = -1000000;
@@ -795,8 +799,8 @@ namespace {
 
         bool copied = geode::utils::clipboard::write(text);
         std::error_code ec;
-        std::filesystem::create_directories(mod->getSaveDir(), ec);
-        std::ofstream(mod->getSaveDir() / "console-export.txt", std::ios::trunc) << text;
+        std::filesystem::create_directories(cbfSaveDir(), ec);
+        std::ofstream(cbfSaveDir() / "console-export.txt", std::ios::trunc) << text;
         say("console {} ({} lines) + saved to console-export.txt", copied ? "copied to clipboard" : "NOT copied", exportLines.size());
     }
 
@@ -2178,7 +2182,7 @@ namespace {
     std::filesystem::path memoryFile() {
         // v2.37: slices keyed by the real position. v2.75: _v3, a fresh start after the
         // prediction fixes of v2.61-v2.74 (old files learned from the buggy versions)
-        return Mod::get()->getSaveDir() / "memory" / (memoryKey + "_v3.txt");
+        return cbfSaveDir() / "memory" / (memoryKey + "_v3.txt");
     }
 
     size_t memorySpots() {
@@ -3753,7 +3757,7 @@ namespace {
     std::string lastBench;        // last result, for the stats popup
 
     std::filesystem::path benchFile() {
-        return Mod::get()->getSaveDir() / "bench" / (memoryKey + ".txt");
+        return cbfSaveDir() / "bench" / (memoryKey + ".txt");
     }
 
     size_t benchSavedTicks() {
@@ -3920,8 +3924,8 @@ namespace {
         say("run check: {} | max error {:.1f}u{} | {:.0f} ms", lastBench, maxErr,
             std::abs(r.dt - buf.tickLength) > 1e-4f ? " | recorded at another frame rate" : "", ms);
         std::error_code ec;
-        std::filesystem::create_directories(Mod::get()->getSaveDir(), ec);
-        std::ofstream(Mod::get()->getSaveDir() / "run-check-results.txt", std::ios::app)
+        std::filesystem::create_directories(cbfSaveDir(), ec);
+        std::ofstream(cbfSaveDir() / "run-check-results.txt", std::ios::app)
             << Mod::get()->getVersion().toVString() << ' ' << memoryKey << ": " << lastBench << '\n';
     }
 
@@ -5842,24 +5846,50 @@ class $modify(BufEndLevelLayer, EndLevelLayer) {
 // v2.99.4: the pause menu button is added by one function, from two places. On iOS the game
 // builds the pause menu with its setup inlined, so the customSetup hook alone never ran there;
 // PlayLayer::pauseGame (below) adds it after the pause menu is shown. Never added twice.
+// showcase build: a small "?" button in the pause menu.
+// One tap turns the mod off / back on (same as Shift x8). Three quick taps open the menu.
+// Taps are counted for 0.35 s after the last one, then acted on.
+static CCSprite* questionSprite() {
+    bool on = STAGES[buf.stage].enabled;
+    auto* label = CCLabelBMFont::create("?", "bigFont.fnt");
+    label->setScale(0.9f);
+    return CircleButtonSprite::create(label, on ? CircleBaseColor::Green : CircleBaseColor::Gray, CircleBaseSize::Small);
+}
+
 static void addPauseButton(CCNode* pause) {
-    if (true || !pause || pause->getChildByID("click-before-frames-menu"_spr)) {  // showcase build: no pause button
+    if (!pause || pause->getChildByID("click-before-frames-menu"_spr)) {
         return;
     }
-    auto* top = CCSprite::create("heart.png"_spr);
-    if (!top) {
-        return;
-    }
-    top->setScale(0.55f);
-    auto* sprite = CircleButtonSprite::create(top, CircleBaseColor::DarkPurple, CircleBaseSize::Medium);
-    auto* button = CCMenuItemExt::createSpriteExtra(sprite, [](CCMenuItemSpriteExtra*) {
-        BufferMenu::open();
+    static int taps = 0;
+    taps = 0;
+    auto* button = CCMenuItemExt::createSpriteExtra(questionSprite(), [](CCMenuItemSpriteExtra* self) {
+        ++taps;
+        self->stopActionByTag(9271);
+        auto* wait = CCSequence::create(
+            CCDelayTime::create(0.35f),
+            CallFuncExt::create([self] {
+                int n = taps;
+                taps = 0;
+                if (n >= 3) {
+                    BufferMenu::open();
+                }
+                else if (n == 1) {
+                    panicToggle();
+                    self->setNormalImage(questionSprite());
+                    self->setContentSize(self->getNormalImage()->getContentSize());
+                    self->getNormalImage()->setPosition(self->getContentSize() / 2);
+                }
+            }),
+            nullptr
+        );
+        wait->setTag(9271);
+        self->runAction(wait);
     });
     button->setID("click-before-frames-button"_spr);
     auto* menu = CCMenu::create();
     menu->addChild(button);
     auto win = CCDirector::get()->getWinSize();
-    menu->setPosition({ win.width - 40.f, 40.f });
+    menu->setPosition({ win.width - 30.f, 30.f });
     menu->setID("click-before-frames-menu"_spr);
     pause->addChild(menu, 10);
 }
@@ -6645,201 +6675,6 @@ namespace {
         }
     }
 
-    // v2.81 update check: once per game start, reads the version in the public repo's mod.json
-    // (in the background) and says so on the main menu if a newer one is out.
-    constexpr char const* REPO_URL = "https://github.com/raresdalas1009/-predictive-input-buffer";
-    std::string latestVersion;
-    bool updateChecked = false;
-    bool updateShown = false;
-
-    // v2.91 auto update: "Update now" downloads the .geode from the latest GitHub release and
-    // puts it in place of this one; the new version loads on the next start. The file is only
-    // installed if it really is this mod and a newer version than the one running.
-    constexpr bool INSTALL_UPDATES = true;
-    constexpr char const* RELEASE_API = "https://api.github.com/repos/raresdalas1009/-predictive-input-buffer/releases/latest";
-    bool updating = false;
-    std::string latestAssetUrl;  // v2.98: the .geode of the release the popup is about
-
-    // v2.98: the newest GitHub release and its .geode download (empty url if it has none)
-    std::string releaseAsset(matjson::Value const& release) {
-        auto assets = release["assets"];
-        if (assets.isArray()) {
-            for (auto const& asset : assets) {
-                auto name = asset["name"].asString().unwrapOr("");
-                if (name.size() > 6 && name.ends_with(".geode")) {
-                    return asset["browser_download_url"].asString().unwrapOr("");
-                }
-            }
-        }
-        return "";
-    }
-
-    Result<VersionInfo> packageVersion(ByteVector const& data) {
-        GEODE_UNWRAP_INTO(auto unzip, file::Unzip::create(ByteSpan(data)));
-        GEODE_UNWRAP_INTO(auto bytes, unzip.extract("mod.json"));
-        auto json = matjson::parse(std::string_view(reinterpret_cast<char const*>(bytes.data()), bytes.size()));
-        if (json.isErr()) {
-            return Err("the download has no readable mod.json");
-        }
-        auto info = json.unwrap();
-        if (info["id"].asString().unwrapOr("") != Mod::get()->getID()) {
-            return Err("the download is a different mod");
-        }
-        GEODE_UNWRAP_INTO(auto version, info["version"].asString());
-        return VersionInfo::parse(version);
-    }
-
-    void updateDone(bool ok, std::string message) {
-        updating = false;
-        say("update: {}", message);
-        if (!ok) {
-            createQuickPopup("Update failed", message + "\nYou can still get it from the GitHub page.", "OK", "Open page",
-                [](FLAlertLayer*, bool open) {
-                    if (open) {
-                        web::openLinkInBrowser(std::string(REPO_URL));
-                    }
-                });
-            return;
-        }
-        createQuickPopup("Updated!", message + "\nRestart the game to use it.", "Later", "Restart", [](FLAlertLayer*, bool restart) {
-            if (restart) {
-                game::restart(true);
-            }
-        });
-    }
-
-    void installUpdate() {
-        if (updating) {
-            return;
-        }
-        updating = true;
-        say("update: downloading...");
-        std::thread([url = latestAssetUrl]() mutable {
-            auto fail = [](std::string why) {
-                queueInMainThread([why] { updateDone(false, why); });
-            };
-            if (url.empty()) {
-                auto res = web::WebRequest()
-                    .timeout(std::chrono::seconds(15))
-                    .userAgent("ClickBeforeFrames")
-                    .header("Accept", "application/vnd.github+json")
-                    .getSync(RELEASE_API);
-                if (!res.ok()) {
-                    return fail(fmt::format("Couldn't reach GitHub (error {}).", res.code()));
-                }
-                auto json = res.json();
-                if (json.isErr()) {
-                    return fail("GitHub sent something unexpected.");
-                }
-                url = releaseAsset(json.unwrap());
-            }
-            if (url.empty()) {
-                return fail("The latest release has no .geode file yet.");
-            }
-            auto file = web::WebRequest()
-                .timeout(std::chrono::seconds(120))
-                .userAgent("ClickBeforeFrames")
-                .followRedirects(true)
-                .getSync(url);
-            if (!file.ok()) {
-                return fail(fmt::format("The download failed (error {}).", file.code()));
-            }
-            auto data = std::move(file).data();
-            auto version = packageVersion(data);
-            if (version.isErr()) {
-                return fail("The downloaded file isn't a valid Click Before Frames build.");
-            }
-            auto newVersion = version.unwrap();
-            if (!(newVersion > Mod::get()->getVersion())) {
-                return fail(fmt::format("The newest download is {} and you already have {}: it isn't published yet.",
-                    newVersion.toVString(), Mod::get()->getVersion().toVString()));
-            }
-            auto written = file::writeBinarySafe(Mod::get()->getPackagePath(), ByteSpan(data));
-            if (written.isErr()) {
-                return fail("Couldn't write the new file into the mods folder.");
-            }
-            std::string done = fmt::format("Installed {}.", newVersion.toVString());
-            queueInMainThread([done] { updateDone(true, done); });
-        }).detach();
-    }
-
-    void showUpdatePopup() {
-        if (updateShown || latestVersion.empty() || !CCScene::get()) {
-            return;
-        }
-        updateShown = true;
-        say("update: {} is out (you have {})", latestVersion, Mod::get()->getVersion().toVString());
-        createQuickPopup("Click Before Frames", fmt::format("<cp>{}</c> is out! You have {}.", latestVersion,
-            Mod::get()->getVersion().toVString()), "Later", INSTALL_UPDATES ? "Update now" : "Open page", [](FLAlertLayer*, bool yes) {
-                if (!yes) {
-                    return;
-                }
-                if (INSTALL_UPDATES) {
-                    installUpdate();
-                }
-                else {
-                    web::openLinkInBrowser(std::string(REPO_URL));
-                }
-            });
-    }
-
-    void checkForUpdate() {
-        if (true || updateChecked || !Mod::get()->getSettingValue<bool>("check-updates")) {  // showcase build: never update
-            return;
-        }
-        updateChecked = true;
-        // v2.98: the check reads the newest GitHub release, the same file "Update now" installs
-        // (it used to read the code's version, which could be ahead of the newest release: the
-        // popup said "v2.97 is out" and the install then found only v2.95)
-        std::thread([] {
-            auto res = web::WebRequest()
-                .timeout(std::chrono::seconds(10))
-                .userAgent("ClickBeforeFrames")
-                .header("Accept", "application/vnd.github+json")
-                .getSync(RELEASE_API);
-            if (!res.ok()) {
-                return;
-            }
-            auto json = res.json();
-            if (json.isErr()) {
-                return;
-            }
-            auto release = json.unwrap();
-            std::string url = releaseAsset(release);
-            if (url.empty()) {
-                return;
-            }
-            auto latest = VersionInfo::parse(release["tag_name"].asString().unwrapOr(""));
-            if (latest.isErr()) {
-                latest = VersionInfo::parse(release["name"].asString().unwrapOr(""));
-            }
-            if (latest.isErr()) {
-                // a release named something else: the version inside its .geode decides
-                auto file = web::WebRequest()
-                    .timeout(std::chrono::seconds(60))
-                    .userAgent("ClickBeforeFrames")
-                    .followRedirects(true)
-                    .getSync(url);
-                if (!file.ok()) {
-                    return;
-                }
-                auto data = std::move(file).data();
-                latest = packageVersion(data);
-            }
-            if (latest.isErr() || !(latest.unwrap() > Mod::get()->getVersion())) {
-                return;
-            }
-            std::string name = latest.unwrap().toVString();
-            queueInMainThread([name, url] {
-                latestVersion = name;
-                latestAssetUrl = url;
-                auto* scene = CCScene::get();
-                if (scene && scene->getChildByID("MenuLayer")) {
-                    showUpdatePopup();
-                }
-            });
-        }).detach();
-    }
 }
 
 $on_mod(Loaded) {
@@ -6849,43 +6684,6 @@ $on_mod(Loaded) {
     // v2.99.3: shows in the log whether the game reaches its first frame (iOS start crash hunt)
     queueInMainThread([] { CBF_STEP("first frame"); });
 }
-
-// the main menu: a heart button that opens the menu (with the other buttons at the bottom),
-// and the update check
-class $modify(BufMenuLayer, MenuLayer) {
-    bool init() {
-        CBF_STEP("main menu: game's menu");
-        if (!MenuLayer::init()) {
-            return false;
-        }
-        CBF_STEP("main menu: heart button");
-        CCSprite* top = nullptr;  // showcase build: no main menu button
-        if (!top) {
-            geode::log::error("heart.png missing, no menu button");
-            return true;
-        }
-        top->setScale(0.55f);
-        top->setColor({ 255, 255, 255 });
-        auto* sprite = CircleButtonSprite::create(top, CircleBaseColor::DarkPurple, CircleBaseSize::Medium);
-        auto* item = CCMenuItemSpriteExtra::create(sprite, this, menu_selector(BufMenuLayer::onBufferMenu));
-        item->setID("click-before-frames-button"_spr);
-        if (auto* bottom = this->getChildByID("bottom-menu")) {
-            bottom->addChild(item);
-            bottom->updateLayout();
-        }
-        CBF_STEP("main menu: update check");
-        checkForUpdate();
-        CBF_STEP("main menu: done");
-        if (!latestVersion.empty() && !updateShown) {
-            queueInMainThread([] { showUpdatePopup(); });
-        }
-        return true;
-    }
-
-    void onBufferMenu(CCObject*) {
-        BufferMenu::open();
-    }
-};
 
 // v2.57 custom TPS: above 240 the level is stepped in 1/tps pieces. update() runs once per
 // step and getModifiedDelta() hands the step through unrounded, so each call is exactly one
