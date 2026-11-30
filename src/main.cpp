@@ -57,6 +57,23 @@
 
 using namespace geode::prelude;
 
+// showcase build: GD 2.2091 has no iOS address for PlayerObject::stopParticles yet,
+// so on iOS the ghost's particle systems are stopped one by one instead
+static void ghostStopParticles(PlayerObject* p) {
+#ifdef GEODE_IS_IOS
+    for (auto* ps : { p->m_playerGroundParticles, p->m_trailingParticles, p->m_shipClickParticles,
+                      p->m_vehicleGroundParticles, p->m_ufoClickParticles, p->m_robotBurstParticles,
+                      p->m_dashParticles, p->m_swingBurstParticles1, p->m_swingBurstParticles2,
+                      p->m_landParticles0, p->m_landParticles1 }) {
+        if (ps) {
+            ps->stopSystem();
+        }
+    }
+#else
+    p->stopParticles();
+#endif
+}
+
 // showcase build (Geode 6): the save folder as a std::filesystem::path
 static std::filesystem::path cbfSaveDir() {
     return std::filesystem::path(cbfSaveDir().native());
@@ -2710,9 +2727,9 @@ namespace {
         // v2.78.3: a ghost that used an orb or dashed started its particles (orb burst, dash
         // fire) right where the orb is, before you got there
         if (buf.firstOrbTick >= 0) {
-            buf.ghost1->stopParticles();
+            ghostStopParticles(buf.ghost1);
             if (buf.ghost2) {
-                buf.ghost2->stopParticles();
+                ghostStopParticles(buf.ghost2);
             }
         }
         buf.lastRunSwitched = buf.ghostSwitched;
